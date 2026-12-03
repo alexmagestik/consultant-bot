@@ -72,6 +72,11 @@ MAX_FILE_MB = _int("MAX_FILE_MB", 20)
 # --- Память диалога ---------------------------------------------------------
 HISTORY_MAX_MESSAGES = _int("HISTORY_MAX_MESSAGES", 16)
 HISTORY_MAX_CHARS = _int("HISTORY_MAX_CHARS", 12000)
+HISTORY_DB_PATH = Path(
+    os.getenv("HISTORY_DB_PATH", "").strip() or str(BASE_DIR / "history.sqlite3")
+).expanduser()
+# 0 — хранить историю без ограничения по времени.
+HISTORY_TTL_HOURS = _int("HISTORY_TTL_HOURS", 24, minimum=0)
 
 # --- Ограничения Telegram ---------------------------------------------------
 TELEGRAM_MESSAGE_LIMIT = 4096

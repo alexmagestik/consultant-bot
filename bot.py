@@ -32,7 +32,14 @@ from rag import (
 logger = logging.getLogger(__name__)
 
 router = Router()
-memory = DialogMemory(config.HISTORY_MAX_MESSAGES, config.HISTORY_MAX_CHARS)
+memory = DialogMemory(
+    max_messages=config.HISTORY_MAX_MESSAGES,
+    max_chars=config.HISTORY_MAX_CHARS,
+    ttl_seconds=(
+        config.HISTORY_TTL_HOURS * 3600 if config.HISTORY_TTL_HOURS else None
+    ),
+    db_path=config.HISTORY_DB_PATH,
+)
 ai = AIClient(
     api_key=config.OPENAI_API_KEY,
     chat_model=config.OPENAI_MODEL,
@@ -305,13 +312,26 @@ async def handle_question(message: Message) -> None:
                 query_embedding = (await ai.embed_texts([question]))[0]
                 results = store.search(chat_id, query_embedding, config.RAG_TOP_K)
 
+            history = memory.get(chat_id)
+            logger.info(
+                "Чат %s: история %d сообщ., документы: %s, фрагментов: %d",
+                chat_id,
+                len(history),
+                has_documents,
+                len(results),
+            )
+
             messages: list[dict[str, str]] = [
                 {
                     "role": "system",
-                    "content": build_system_prompt(results, has_documents),
+                    "content": build_system_prompt(
+                        results,
+                        has_documents,
+                        history_count=len(history),
+                    ),
                 }
             ]
-            messages.extend(memory.get(chat_id))
+            messages.extend(history)
             messages.append({"role": "user", "content": question})
 
             answer = await ai.chat(messages)
@@ -400,10 +420,12 @@ async def main() -> None:
     await bot.delete_webhook(drop_pending_updates=True)
 
     logger.info(
-        "Бот запущен. Чат-модель: %s, эмбеддинги: %s, ChromaDB: %s",
+        "Бот запущен. Чат-модель: %s, эмбеддинги: %s, ChromaDB: %s, память: %s (TTL %s ч)",
         config.OPENAI_MODEL,
         config.OPENAI_EMBEDDING_MODEL,
         config.CHROMA_PATH,
+        config.HISTORY_DB_PATH,
+        config.HISTORY_TTL_HOURS,
     )
     await dispatcher.start_polling(bot)
 

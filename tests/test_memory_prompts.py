@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import tempfile
+import time
 import unittest
+from pathlib import Path
 
 from memory import DialogMemory
 from prompts import build_system_prompt
@@ -59,6 +62,51 @@ class DialogMemoryTests(unittest.TestCase):
         self.assertLessEqual(sum(len(item["content"]) for item in history), 50)
         self.assertEqual(history[0]["role"], "user")
 
+    def test_history_survives_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "history.sqlite3"
+
+            first = DialogMemory(db_path=db_path)
+            first.add(1, "user", "Меня зовут Алекс")
+            first.add(1, "assistant", "Запомнил")
+            first.close()
+
+            second = DialogMemory(db_path=db_path)
+            self.assertEqual(
+                second.get(1),
+                [
+                    {"role": "user", "content": "Меня зовут Алекс"},
+                    {"role": "assistant", "content": "Запомнил"},
+                ],
+            )
+            second.clear(1)
+            second.close()
+
+            third = DialogMemory(db_path=db_path)
+            self.assertEqual(third.get(1), [])
+            third.close()
+
+    def test_history_expires_by_ttl(self) -> None:
+        memory = DialogMemory(ttl_seconds=0.01)
+        memory.add(1, "user", "старый вопрос")
+        time.sleep(0.02)
+        self.assertEqual(memory.get(1), [])
+
+    def test_chats_are_isolated_in_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "history.sqlite3"
+            memory = DialogMemory(db_path=db_path)
+            memory.add(1, "user", "вопрос первого чата")
+            memory.add(2, "user", "вопрос второго чата")
+
+            self.assertEqual(len(memory.get(1)), 1)
+            self.assertEqual(len(memory.get(2)), 1)
+
+            memory.clear(1)
+            self.assertEqual(memory.get(1), [])
+            self.assertEqual(len(memory.get(2)), 1)
+            memory.close()
+
 
 class SystemPromptTests(unittest.TestCase):
     def test_without_documents(self) -> None:
@@ -76,6 +124,15 @@ class SystemPromptTests(unittest.TestCase):
         prompt = build_system_prompt(results, has_documents=True)
         self.assertIn("dogovor.pdf", prompt)
         self.assertIn("Гарантия 24 месяца", prompt)
+
+    def test_history_note_when_history_exists(self) -> None:
+        prompt = build_system_prompt([], has_documents=False, history_count=4)
+        self.assertIn("уже есть предыдущие сообщения (4 шт.)", prompt)
+        self.assertIn("не говори", prompt)
+
+    def test_history_note_when_history_empty(self) -> None:
+        prompt = build_system_prompt([], has_documents=False)
+        self.assertIn("Предыдущих сообщений в этом диалоге пока нет", prompt)
 
 
 if __name__ == "__main__":
